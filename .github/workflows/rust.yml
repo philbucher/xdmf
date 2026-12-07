@@ -40,7 +40,7 @@ jobs:
       with:
         shared-key: "cross-platform-${{ matrix.os }}-${{ matrix.hdf5 }}"
 
-    - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
       with:
         tool: nextest
 
@@ -240,4 +240,4 @@ jobs:
         persist-credentials: false
 
     - name: Check spelling
-      uses: crate-ci/typos@276087d9a4f06398b3e04825487805e2d7375888 # v1.52.2
+      uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
