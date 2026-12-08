@@ -678,15 +678,13 @@ fn create_and_write<T: H5Type>(
 /// Gated on `mpi` like its only callers, the two `*_collective` [`DataWriter`] methods.
 #[cfg(feature = "mpi")]
 mod collective {
-    use hdf5::{Dataset, Dataspace, Datatype, Group as H5Group, H5Type};
-    use hdf5_sys::{
-        h5d::H5Dwrite,
-        h5p::{H5FD_mpio_xfer_t, H5P_CLS_DATASET_XFER, H5Pclose, H5Pcreate, H5Pset_dxpl_mpio},
-        h5s::H5Sselect_none,
+    use hdf5::{
+        Dataset, Group as H5Group, H5Type,
+        dataset::{DatasetTransfer, MpioTransferMode},
     };
 
     use super::{chunk_shape, hdf5_ctx};
-    use crate::{Error, Result, Values};
+    use crate::{Result, Values};
 
     /// The collective counterpart of [`super::write_values`]: every rank calls this together,
     /// creating the dataset at its whole `global_len`, then writing its own `local` share at
@@ -751,80 +749,17 @@ mod collective {
 
     /// Write `local` into `data_set` at `offset` with a collective transfer: every rank calls
     /// this, one contributing nothing with an empty selection rather than not at all.
-    ///
-    /// `hdf5-metno` writes with the default (independent) transfer property list only, so the
-    /// write itself is the one raw HDF5 call here; the dataspaces and the datatype are still
-    /// built through `hdf5-metno`, which owns and closes them.
     fn write_collective<T: H5Type>(data_set: &Dataset, local: &[T], offset: usize) -> Result<()> {
-        let file_space = data_set
-            .space()
-            .map_err(hdf5_ctx("getting a dataset's dataspace"))?;
-        let memory_space =
-            Dataspace::try_new(local.len()).map_err(hdf5_ctx("creating a memory dataspace"))?;
+        let transfer = DatasetTransfer::build()
+            .mpio(MpioTransferMode::Collective)
+            .finish()
+            .map_err(hdf5_ctx("creating a collective transfer property list"))?;
 
-        let file_space = if local.is_empty() {
-            file_space
-        } else {
-            file_space
-                .select(offset..offset + local.len())
-                .map_err(hdf5_ctx("selecting this rank's share of a dataset"))?
-        };
-
-        let memory_type =
-            Datatype::from_type::<T>().map_err(hdf5_ctx("creating a memory datatype"))?;
-
-        // hdf5-metno serializes every call into the library through this lock, so a raw call
-        // must take it too
-        let _guard = hdf5_sys::LOCK.lock();
-
-        // SAFETY: every id passed is a live handle owned by a value that outlives this block, and
-        // `local` is a valid buffer of `local.len()` elements of the type `memory_type` describes,
-        // matching the size of the memory dataspace. The transfer property list is created and
-        // closed here, and closed on every path once created.
-        let status = unsafe {
-            if local.is_empty() {
-                // an empty rank still takes part in the collective write, with nothing selected
-                if H5Sselect_none(file_space.id()) < 0 || H5Sselect_none(memory_space.id()) < 0 {
-                    return Err(collective_error("selecting nothing for an empty rank"));
-                }
-            }
-
-            let transfer = H5Pcreate(*H5P_CLS_DATASET_XFER);
-            if transfer < 0 {
-                return Err(collective_error("creating a transfer property list"));
-            }
-
-            let status = if H5Pset_dxpl_mpio(transfer, H5FD_mpio_xfer_t::H5FD_MPIO_COLLECTIVE) < 0 {
-                -1
-            } else {
-                H5Dwrite(
-                    data_set.id(),
-                    memory_type.id(),
-                    memory_space.id(),
-                    file_space.id(),
-                    transfer,
-                    local.as_ptr().cast(),
-                )
-            };
-
-            H5Pclose(transfer);
-            status
-        };
-
-        if status < 0 {
-            return Err(collective_error("writing a dataset collectively"));
-        }
-
-        Ok(())
-    }
-
-    /// A failed raw HDF5 call as this crate's error. The library's own error stack is silenced by
-    /// `hdf5-metno`, so all there is to say is which step failed.
-    fn collective_error(operation: &'static str) -> Error {
-        Error::Hdf5 {
-            operation,
-            source: hdf5::Error::from("HDF5 returned a failure status"),
-        }
+        data_set
+            .as_writer()
+            .transfer(&transfer)
+            .write_slice(local, offset..offset + local.len())
+            .map_err(hdf5_ctx("writing a dataset collectively"))
     }
 }
 

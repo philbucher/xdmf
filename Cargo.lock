@@ -215,8 +215,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 [[package]]
 name = "hdf5-metno"
 version = "0.15.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d93f54e72e1272a296c08225b53cffdab903ca3f7c588fcd50edc03e22c5342"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#e9ca06bac7dda6083f6d9ad854d732bb84d2726e"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -232,8 +231,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-derive"
 version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2368b6d71ab96708b91912af3a93f7b8be9b1ecfca082f2c0868ce327a1fe926"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#e9ca06bac7dda6083f6d9ad854d732bb84d2726e"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -244,8 +242,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-src"
 version = "0.10.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9736db9e811b0040eb2913748aee43f88da32944ff323f2f537758b369db38d"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#e9ca06bac7dda6083f6d9ad854d732bb84d2726e"
 dependencies = [
  "cmake",
  "libz-sys",
@@ -254,8 +251,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-sys"
 version = "0.12.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d731b808b02d933220f24c0d3c4fb550ab6764004bb08cac32a3428c53c777e"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#e9ca06bac7dda6083f6d9ad854d732bb84d2726e"
 dependencies = [
  "hdf5-metno-src",
  "libc",
@@ -273,8 +269,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-types"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b29041af7e5a0b5698d6607c5c8b67b5dfcab40eb89c2fcfec54bbf0c031b425"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#e9ca06bac7dda6083f6d9ad854d732bb84d2726e"
 dependencies = [
  "ascii",
  "cfg-if",
@@ -1020,7 +1015,6 @@ dependencies = [
  "approx",
  "fs_extra",
  "hdf5-metno",
- "hdf5-metno-sys",
  "humansize",
  "mpi",
  "mpi_test",
