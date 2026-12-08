@@ -748,8 +748,13 @@ mod collective {
     }
 
     /// Write `local` into `data_set` at `offset` with a collective transfer: every rank calls
-    /// this, one contributing nothing with an empty selection rather than not at all.
-    fn write_collective<T: H5Type>(data_set: &Dataset, local: &[T], offset: usize) -> Result<()> {
+    /// this, one contributing nothing with an empty selection rather than not at all. Returns the
+    /// transfer property list, in which HDF5 records how it did the write.
+    fn write_collective<T: H5Type>(
+        data_set: &Dataset,
+        local: &[T],
+        offset: usize,
+    ) -> Result<DatasetTransfer> {
         let transfer = DatasetTransfer::build()
             .mpio(MpioTransferMode::Collective)
             .finish()
@@ -759,7 +764,92 @@ mod collective {
             .as_writer()
             .transfer(&transfer)
             .write_slice(local, offset..offset + local.len())
-            .map_err(hdf5_ctx("writing a dataset collectively"))
+            .map_err(hdf5_ctx("writing a dataset collectively"))?;
+
+        Ok(transfer)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use hdf5::plist::dataset_transfer::{MpioActualTransferMode, MpioNoCollectiveCause};
+        use mpi::{
+            raw::AsRaw,
+            topology::SimpleCommunicator,
+            traits::{Communicator, CommunicatorCollectives, Root},
+        };
+        use mpi_test::mpi_test;
+        use temp_dir::TempDir;
+
+        use super::*;
+
+        /// HDF5 may fall back to independent I/O without reporting an error, so ask it what it did.
+        #[mpi_test(np = [2, 3])]
+        fn compressed_write_is_collective() {
+            let universe = mpi::initialize().unwrap();
+            let world = universe.world();
+
+            // a failing rank must not leave the others waiting in a collective
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                default_hook(info);
+                SimpleCommunicator::world().abort(1);
+            }));
+
+            let tmp_dir = TempDir::new().unwrap();
+            let mut path = tmp_dir
+                .child("collective.h5")
+                .to_string_lossy()
+                .into_owned()
+                .into_bytes();
+            let mut len = path.len();
+            world.process_at_rank(0).broadcast_into(&mut len);
+            path.resize(len, 0);
+            world.process_at_rank(0).broadcast_into(&mut path[..]);
+
+            let file = hdf5::FileBuilder::new()
+                .with_fapl(|fapl| fapl.mpio(world.as_raw(), None))
+                .create(String::from_utf8(path).unwrap())
+                .unwrap();
+
+            // several chunks, and the last rank contributes nothing
+            let global_len = 400_000;
+            let writers = world.size() as usize - 1;
+            let share = global_len / writers;
+            let rank = world.rank() as usize;
+            let (offset, local_len) = if rank < writers {
+                let end = if rank + 1 == writers {
+                    global_len
+                } else {
+                    (rank + 1) * share
+                };
+                (rank * share, end - rank * share)
+            } else {
+                (global_len, 0)
+            };
+
+            let data_set = file
+                .new_dataset::<f64>()
+                .shuffle()
+                .deflate(1)
+                .chunk(chunk_shape::<f64>(&[global_len]).unwrap())
+                .shape(global_len)
+                .create("data")
+                .unwrap();
+
+            let transfer = write_collective(&data_set, &vec![1.0; local_len], offset).unwrap();
+
+            let cause = transfer.no_collective_cause().unwrap();
+            assert_eq!(cause.local, MpioNoCollectiveCause::Collective);
+            assert_eq!(cause.global, MpioNoCollectiveCause::Collective);
+            assert_eq!(
+                transfer.actual_io_mode().unwrap(),
+                MpioActualTransferMode::ChunkCollective
+            );
+
+            // `tmp_dir` of rank 0 holds the file until every rank is done with it
+            drop((data_set, file));
+            world.barrier();
+        }
     }
 }
 

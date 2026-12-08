@@ -214,8 +214,9 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "hdf5-metno"
-version = "0.15.3"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#f1caadfb1c1dcd99906212b286de4ab487f96aaf"
+version = "0.15.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0b6eb608f0638799ca970ba64ce639f0bd3ba4f8de9007c65cde1142e938cc"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -231,7 +232,8 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-derive"
 version = "0.10.2"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#f1caadfb1c1dcd99906212b286de4ab487f96aaf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2368b6d71ab96708b91912af3a93f7b8be9b1ecfca082f2c0868ce327a1fe926"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -241,8 +243,9 @@ dependencies = [
 
 [[package]]
 name = "hdf5-metno-src"
-version = "0.10.5"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#f1caadfb1c1dcd99906212b286de4ab487f96aaf"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c34a3c75ea9ea60f737eae2fb9d4966ad7c2f121f82b64df852fde7cdc5cd8d"
 dependencies = [
  "cmake",
  "libz-sys",
@@ -250,8 +253,9 @@ dependencies = [
 
 [[package]]
 name = "hdf5-metno-sys"
-version = "0.12.7"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#f1caadfb1c1dcd99906212b286de4ab487f96aaf"
+version = "0.12.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0248f8530bce555b592299c790fd30dca75fda79ee03770c7bbd8e474d558398"
 dependencies = [
  "hdf5-metno-src",
  "libc",
@@ -269,7 +273,8 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-types"
 version = "0.11.1"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=dataset-transfer-plist#f1caadfb1c1dcd99906212b286de4ab487f96aaf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b29041af7e5a0b5698d6607c5c8b67b5dfcab40eb89c2fcfec54bbf0c031b425"
 dependencies = [
  "ascii",
  "cfg-if",
