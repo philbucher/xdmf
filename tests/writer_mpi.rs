@@ -718,11 +718,11 @@ mod mpi_tests {
             if rank == 1 {
                 std::assert_matches!(result.unwrap_err(), CallerError::Solver);
             } else {
-                // the others either saw rank 1 go out of step at their second field, or -- if they
-                // got to the end first -- were told the step failed there
+                // the others are still at their second field when rank 1 has moved on
                 std::assert_matches!(
                     result.unwrap_err(),
-                    CallerError::Xdmf(Error::InvalidData { .. } | Error::InvalidTimeStep { .. })
+                    CallerError::Xdmf(Error::InvalidTimeStep { reason, .. })
+                        if reason.contains("failed on rank 1")
                 );
             }
 
@@ -741,7 +741,11 @@ mod mpi_tests {
             if rank == 0 {
                 std::assert_matches!(result.unwrap_err(), CallerError::Solver);
             } else {
-                assert!(result.is_err());
+                std::assert_matches!(
+                    result.unwrap_err(),
+                    CallerError::Xdmf(Error::InvalidTimeStep { reason, .. })
+                        if reason.contains("failed on rank 0")
+                );
             }
 
             // the time is free again, and the step written now is the only one in the file

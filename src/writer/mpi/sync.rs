@@ -46,8 +46,8 @@ enum Outcome {
     Agreed,
     /// Every rank is at the same phase, and at least this one failed: the lowest such rank.
     Failed(i32),
-    /// The ranks are at different phases.
-    OutOfStep,
+    /// The ranks are at different phases; `failed` is the lowest rank that failed, if any did.
+    OutOfStep { failed: Option<i32> },
 }
 
 /// The one collective [`agree`] and [`converge`] are built on: a single `MPI_Allreduce` of three
@@ -61,15 +61,14 @@ fn reduce(comm: &SimpleCommunicator, phase: u64, failed: bool) -> Outcome {
 
     let [first_failed, min_phase, not_max_phase] = global;
 
-    if min_phase != !not_max_phase {
-        return Outcome::OutOfStep;
-    }
+    let failed =
+        (first_failed != NO_FAILURE).then(|| i32::try_from(first_failed).unwrap_or(i32::MAX));
 
-    if first_failed == NO_FAILURE {
-        return Outcome::Agreed;
+    match (min_phase == !not_max_phase, failed) {
+        (false, failed) => Outcome::OutOfStep { failed },
+        (true, None) => Outcome::Agreed,
+        (true, Some(rank)) => Outcome::Failed(rank),
     }
-
-    Outcome::Failed(i32::try_from(first_failed).unwrap_or(i32::MAX))
 }
 
 /// Make every rank leave this point together: with `local`'s value on every rank if no rank
@@ -79,9 +78,23 @@ fn reduce(comm: &SimpleCommunicator, phase: u64, failed: bool) -> Outcome {
 /// as the same variant with the rank named in it, or -- for ranks out of step -- a description
 /// of that.
 pub(super) fn agree<T>(comm: &SimpleCommunicator, phase: u64, local: Result<T>) -> Result<T> {
+    agree_or(comm, phase, local, failed_elsewhere)
+}
+
+/// [`agree`], with `failed_at` building the error for ranks out of step with a failed rank: one
+/// still at this point while the failed rank has already moved on, so its error cannot be shared.
+pub(super) fn agree_or<T>(
+    comm: &SimpleCommunicator,
+    phase: u64,
+    local: Result<T>,
+    failed_at: impl FnOnce(i32) -> Error,
+) -> Result<T> {
     match reduce(comm, phase, local.is_err()) {
         Outcome::Agreed => local,
-        Outcome::OutOfStep => Err(local.err().unwrap_or_else(out_of_step)),
+        Outcome::OutOfStep { failed: None } => Err(local.err().unwrap_or_else(out_of_step)),
+        Outcome::OutOfStep { failed: Some(rank) } => {
+            Err(local.err().unwrap_or_else(|| failed_at(rank)))
+        }
         Outcome::Failed(rank) => {
             let shared = share_error(comm, rank, local.as_ref().err());
             Err(local.err().unwrap_or(shared))
@@ -101,7 +114,7 @@ pub(super) fn converge(comm: &SimpleCommunicator, phase: u64, failed: bool) -> O
         match reduce(comm, phase, failed) {
             Outcome::Agreed => return None,
             Outcome::Failed(rank) => return Some(rank),
-            Outcome::OutOfStep => {}
+            Outcome::OutOfStep { .. } => {}
         }
     }
 }
@@ -111,6 +124,13 @@ pub(super) fn shared_flag(comm: &SimpleCommunicator, flag: bool) -> bool {
     let mut shared = u8::from(flag);
     comm.process_at_rank(0).broadcast_into(&mut shared);
     shared != 0
+}
+
+/// What a rank still at a call reports when `rank` failed and moved on without it.
+fn failed_elsewhere(rank: i32) -> Error {
+    Error::InvalidData {
+        reason: format!("abandoned, since rank {rank} failed"),
+    }
 }
 
 /// The error every rank reports when the ranks are not making the same calls.

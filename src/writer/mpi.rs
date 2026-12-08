@@ -56,7 +56,7 @@ use std::{
 use ::mpi::topology::SimpleCommunicator;
 pub use ::mpi::traits::Communicator;
 use layout::{CellKind, Layout};
-use sync::{agree, converge, phase};
+use sync::{agree, agree_or, converge, phase};
 
 use super::{
     CELL_DATA, DOMAIN_DATA_ITEMS, POINT_DATA, geometry,
@@ -986,7 +986,8 @@ impl TimeStep<'_> {
 
             Ok((stride, value_shares, len))
         })();
-        let (stride, value_shares, len) = agree(self.comm, field, checked)?;
+        let failed_at = |rank| failed_elsewhere(self.time, rank);
+        let (stride, value_shares, len) = agree_or(self.comm, field, checked, failed_at)?;
 
         let index = self.num_fields;
         self.num_fields += 1;
@@ -1031,17 +1032,17 @@ impl TimeStep<'_> {
                     })
                 })();
 
-                attributes.push(agree(self.comm, written, attribute)?);
+                attributes.push(agree_or(self.comm, written, attribute, failed_at)?);
             }
             Target::Root(serial) => {
                 let gathered = layout::gather(self.comm, &values, &value_shares, len)
                     .ok_or(Error::Internal("rank 0 did not receive a gathered field"))
                     .and_then(|values| serial.write(name, data_attribute, values, center));
-                agree(self.comm, written, gathered)?;
+                agree_or(self.comm, written, gathered, failed_at)?;
             }
             Target::Other => {
                 layout::gather(self.comm, &values, &value_shares, len);
-                agree(self.comm, written, Ok(()))?;
+                agree_or(self.comm, written, Ok(()), failed_at)?;
             }
         }
 
