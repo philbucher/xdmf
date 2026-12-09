@@ -464,6 +464,65 @@ mod mpi_tests {
         }
     }
 
+    /// A mesh without any cells is written as polyvertex, as serially, also for rank blocks that
+    /// are not in rank order.
+    #[mpi_test(np = [1, 2, 3])]
+    fn a_mesh_of_points_only_matches_serial_output() {
+        let (_universe, world) = initialize();
+        let rank = world.rank() as usize;
+        let size = world.size() as usize;
+        let (_tmp_dir, dir) = shared_dir(&world);
+
+        let num_points = 3 * size;
+        let points: Vec<f64> = (0..3 * num_points).map(|value| value as f64).collect();
+        let values: Vec<f64> = (0..num_points).map(|value| value as f64).collect();
+        let start = 3 * (size - 1 - rank);
+        let ids: Vec<u64> = (start as u64..start as u64 + 3).collect();
+
+        for storage in STORAGES {
+            // Binary refuses the 64-bit indices, serially too
+            if matches!(storage, DataStorage::Binary) {
+                continue;
+            }
+            let case = dir.join(storage_tag(storage));
+
+            let mut writer =
+                xdmf::mpi::TimeSeriesWriter::new(case.join("parallel/mesh"), storage, &world)
+                    .unwrap()
+                    .write_mesh::<f64, u64>(&points[3 * start..3 * (start + 3)], &ids, &[], &[])
+                    .unwrap();
+            writer
+                .write_time_step("0.0", |data| {
+                    let local = &values[start..start + 3];
+                    data.point_data("point", DataAttribute::Scalar, local)?;
+                    data.cell_data("cell", DataAttribute::Scalar, local)
+                })
+                .unwrap();
+            drop(writer);
+            world.barrier();
+
+            if rank == 0 {
+                let mut writer = xdmf::TimeSeriesWriter::new(case.join("serial/mesh"), storage)
+                    .unwrap()
+                    .write_mesh::<f64, u64>(&points, &[], &[])
+                    .unwrap();
+                writer
+                    .write_time_step("0.0", |data| {
+                        data.point_data("point", DataAttribute::Scalar, &values)?;
+                        data.cell_data("cell", DataAttribute::Scalar, &values)
+                    })
+                    .unwrap();
+                drop(writer);
+                assert_same_files(
+                    &case.join("parallel"),
+                    &case.join("serial"),
+                    &format!("{storage:?}, np {size}"),
+                );
+            }
+            world.barrier();
+        }
+    }
+
     /// Large enough for several compressed chunks, split so that no rank boundary falls on a chunk
     /// boundary: parallel HDF5 has to merge each shared chunk from every rank writing into it.
     #[mpi_test(np = [1, 3])]
@@ -649,7 +708,17 @@ mod mpi_tests {
                 }
                 Ok::<(), Error>(())
             });
-            assert!(result.is_err());
+            if rank == 1 {
+                std::assert_matches!(
+                    result.unwrap_err(),
+                    Error::InvalidData { reason } if reason.contains("out of step")
+                );
+            } else {
+                std::assert_matches!(
+                    result.unwrap_err(),
+                    Error::InvalidTimeStep { reason, .. } if reason.contains("on rank 1")
+                );
+            }
 
             writer
                 .write_time_step("0.5", |data| {

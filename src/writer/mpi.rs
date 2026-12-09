@@ -139,7 +139,12 @@ impl TimeSeriesWriter {
             DataStorage::Hdf5SingleFile { deflate_level }
             | DataStorage::Hdf5MultipleFiles { deflate_level } => {
                 let checked = validate_file_name(&xdmf_file_name)
-                    .and_then(|()| crate::validate_deflate_level(deflate_level));
+                    .and_then(|()| crate::validate_deflate_level(deflate_level))
+                    // agreed on before the collective open, which a rank failing here would miss
+                    .and_then(|()| match xdmf_file_name.parent() {
+                        Some(parent) => crate::mpi_safe_create_dir_all(parent),
+                        None => Ok(()),
+                    });
                 agree(&comm, begin, checked)?;
 
                 let deflate_level = deflate_level.unwrap_or(super::hdf5::DEFAULT_DEFLATE_LEVEL);
@@ -202,13 +207,12 @@ impl TimeSeriesWriter {
     /// `local_connectivity` and `local_cell_types` are this rank's cells, indexing points by
     /// *global* id. Cells carry no equivalent of `owned_global_ids`: a cell belongs to exactly one
     /// rank by construction, so they are concatenated in rank order, and cell data is matched to
-    /// them in that same order. A rank may pass no points or no cells at all, as long as the mesh
-    /// as a whole has both; cells of more than one type, on one rank or across ranks, are written
+    /// them in that same order. A rank may pass no points or no cells at all. If no rank passes
+    /// any cells, the points are written as a polyvertex topology, as serially; cells of more than one type, on one rank or across ranks, are written
     /// as a `Mixed` topology as they would be serially.
     ///
     /// Submeshes have no counterpart here: a named submesh can span cells owned by many ranks,
-    /// which needs a cross-rank merge rather than the existing per-rank split. A mesh of points
-    /// only, without cells, has none either.
+    /// which needs a cross-rank merge rather than the existing per-rank split.
     pub fn write_mesh<C: Coordinate, I: ConnectivityIndex>(
         self,
         owned_points: &[C],
@@ -239,6 +243,12 @@ impl TimeSeriesWriter {
 
         let points = layout::point_shares(&comm, owned_global_ids)?;
         let (cells, num_cells, cell_kind) = layout::cell_shares(&comm, local_cell_types)?;
+        // without cells every point is one, placed where the point is
+        let (cells, num_cells) = if cell_kind.is_some() {
+            (cells, num_cells)
+        } else {
+            points.clone()
+        };
         let layout = layout::layout(&comm, points, (cells, num_cells));
 
         let indices = check_indices(local_connectivity, layout.num_points(), format);
@@ -249,6 +259,7 @@ impl TimeSeriesWriter {
             connectivity: local_connectivity,
             cell_types: local_cell_types,
             cell_kind,
+            owned_global_ids,
         };
 
         let backend = match backend {
@@ -276,7 +287,9 @@ struct LocalMesh<'m, C, I> {
     points: &'m [C],
     connectivity: &'m [I],
     cell_types: &'m [CellType],
-    cell_kind: CellKind,
+    /// [`None`] for a mesh of points only.
+    cell_kind: Option<CellKind>,
+    owned_global_ids: &'m [u64],
 }
 
 /// The `Format` a storage writes, which every rank needs for [`paraview::validate`] -- in a
@@ -369,14 +382,32 @@ fn write_mesh_collective<C: Coordinate, I: ConnectivityIndex>(
     let format = writer.writer.format();
 
     let cells = match mesh.cell_kind {
-        CellKind::Uniform(_) => Cow::Borrowed(mesh.connectivity),
-        CellKind::Mixed => Cow::Owned(encode_mixed(mesh.connectivity, mesh.cell_types)),
+        Some(CellKind::Uniform(_)) => Cow::Borrowed(mesh.connectivity),
+        Some(CellKind::Mixed) => Cow::Owned(encode_mixed(mesh.connectivity, mesh.cell_types)),
+        None => Cow::Owned(
+            mesh.owned_global_ids
+                .iter()
+                .map(|&id| {
+                    usize::try_from(id)
+                        .ok()
+                        .and_then(I::from_index)
+                        .ok_or(Error::Internal(
+                            "a point id does not fit the connectivity type",
+                        ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+        ),
     };
-    let (connectivity_shares, connectivity_len) = layout::concatenated(comm, cells.len())?;
-    let local_connectivity = connectivity_shares
-        .get(usize::try_from(comm.rank()).unwrap_or(0))
-        .copied()
-        .unwrap_or_default();
+    let (local_connectivity, connectivity_len) = if mesh.cell_kind.is_some() {
+        let (shares, len) = layout::concatenated(comm, cells.len())?;
+        let local = shares
+            .get(usize::try_from(comm.rank()).unwrap_or(0))
+            .copied()
+            .unwrap_or_default();
+        (local, len)
+    } else {
+        (layout.local_cells(), layout.num_cells())
+    };
 
     let num_coordinates = layout
         .num_points()
@@ -423,10 +454,11 @@ fn write_mesh_collective<C: Coordinate, I: ConnectivityIndex>(
     };
 
     let (topology_type, nodes_per_element) = match mesh.cell_kind {
-        CellKind::Uniform(cell_type) => {
+        Some(CellKind::Uniform(cell_type)) => {
             (TopologyType::from(cell_type), poly_cell_points(cell_type))
         }
-        CellKind::Mixed => (TopologyType::Mixed, None),
+        Some(CellKind::Mixed) => (TopologyType::Mixed, None),
+        None => (TopologyType::Polyvertex, poly_cell_points(CellType::Vertex)),
     };
     let topology = Topology {
         topology_type,
@@ -481,7 +513,9 @@ fn write_mesh_gathered<C: Coordinate, I: ConnectivityIndex>(
     let (connectivity_shares, connectivity_len) =
         layout::concatenated(comm, mesh.connectivity.len())?;
     let (connectivity_shares, _) = layout::value_shares(&connectivity_shares, connectivity_len, 1)?;
-    let (cell_shares, _) = layout::value_shares(layout.cells(), layout.num_cells(), 1)?;
+    // of the cell types passed, which a mesh of points only has none of
+    let (code_shares, num_codes) = layout::concatenated(comm, mesh.cell_types.len())?;
+    let (code_shares, _) = layout::value_shares(&code_shares, num_codes, 1)?;
 
     let points = layout::gather(
         comm,
@@ -500,7 +534,7 @@ fn write_mesh_gathered<C: Coordinate, I: ConnectivityIndex>(
         .iter()
         .map(|cell_type| *cell_type as u8)
         .collect();
-    let codes = layout::gather_slice(comm, &codes, &cell_shares, layout.num_cells());
+    let codes = layout::gather_slice(comm, &codes, &code_shares, num_codes);
 
     let written = match (writer, points, connectivity, codes) {
         (None, ..) => Ok(None),

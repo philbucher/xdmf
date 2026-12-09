@@ -67,10 +67,6 @@ impl SingleFileHdf5Writer {
     ) -> Result<Self> {
         let h5_file_name_full = file_name.as_ref().to_path_buf().with_extension("h5");
 
-        if let Some(parent) = h5_file_name_full.parent() {
-            crate::mpi_safe_create_dir_all(parent)?;
-        }
-
         let h5_file_name = h5_file_name_full
             .file_name()
             .ok_or(Error::Internal("output path has no file name component"))?;

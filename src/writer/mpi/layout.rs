@@ -166,11 +166,11 @@ pub(super) enum CellKind {
 }
 
 /// Every rank's [`Share`] of the cells, concatenated in rank order, and what kind of topology all
-/// of them together make. A rank may own no cells at all, but the mesh as a whole may not.
+/// of them together make: [`None`] if no rank passed any.
 pub(super) fn cell_shares(
     comm: &SimpleCommunicator,
     cell_types: &[CellType],
-) -> Result<(Vec<Share>, usize, CellKind)> {
+) -> Result<(Vec<Share>, usize, Option<CellKind>)> {
     // `u8::MAX`/`0` for a rank without cells, so it agrees with whatever the others have
     let codes = cell_types.iter().map(|cell_type| *cell_type as u8);
     let local = [
@@ -189,9 +189,7 @@ pub(super) fn cell_shares(
     }
 
     if next == 0 {
-        return Err(Error::InvalidMesh {
-            reason: "the mesh has no cells: no rank passed any".to_string(),
-        });
+        return Ok((shares, next, None));
     }
 
     let min_code = all.iter().map(|[_, min, _]| *min).min().unwrap_or(0);
@@ -202,7 +200,7 @@ pub(super) fn cell_shares(
         _ => CellKind::Mixed,
     };
 
-    Ok((shares, next, kind))
+    Ok((shares, next, Some(kind)))
 }
 
 /// Every rank's share of an array whose length each rank only knows of its own, concatenated in
