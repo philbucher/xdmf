@@ -382,22 +382,28 @@ fn write_mesh_collective<C: Coordinate, I: ConnectivityIndex>(
     let format = writer.writer.format();
 
     let cells = match mesh.cell_kind {
-        Some(CellKind::Uniform(_)) => Cow::Borrowed(mesh.connectivity),
-        Some(CellKind::Mixed) => Cow::Owned(encode_mixed(mesh.connectivity, mesh.cell_types)),
-        None => Cow::Owned(
-            mesh.owned_global_ids
-                .iter()
-                .map(|&id| {
-                    usize::try_from(id)
-                        .ok()
-                        .and_then(I::from_index)
-                        .ok_or(Error::Internal(
-                            "a point id does not fit the connectivity type",
-                        ))
-                })
-                .collect::<Result<Vec<_>>>()?,
-        ),
+        Some(CellKind::Uniform(_)) => Ok(Cow::Borrowed(mesh.connectivity)),
+        Some(CellKind::Mixed) => Ok(Cow::Owned(encode_mixed(mesh.connectivity, mesh.cell_types))),
+        // the point ids become the connectivity, which `check_indices` has not seen -- checked
+        // here as the serial writer checks its prepared cells
+        None => mesh
+            .owned_global_ids
+            .iter()
+            .map(|&id| {
+                usize::try_from(id)
+                    .ok()
+                    .and_then(I::from_index)
+                    .ok_or(Error::Internal(
+                        "a point id does not fit the connectivity type",
+                    ))
+            })
+            .collect::<Result<Vec<_>>>()
+            .and_then(|cells| {
+                paraview::validate(&I::as_values(&cells), format)?;
+                Ok(Cow::Owned(cells))
+            }),
     };
+    let cells = agree(comm, phase("write_mesh: polyvertex"), cells)?;
     let (local_connectivity, connectivity_len) = if mesh.cell_kind.is_some() {
         let (shares, len) = layout::concatenated(comm, cells.len())?;
         let local = shares
@@ -729,11 +735,9 @@ where
         return Err(Error::Internal("a collective step lost its writer").into());
     };
 
-    // every rank has the same `failed_rank`, `initialized` and number of attributes, so every
-    // rank takes the same branch here, and a discard -- collective in HDF5 -- is made by all.
-    // `initialized` assumes `write_data_initialize` succeeds or fails on every rank alike: it is a
-    // collective HDF5 call for `Hdf5MultipleFiles`, which HDF5 fails on all ranks or none in
-    // practice. Were it to fail on only some, they would skip a discard the others make, and hang.
+    // every rank has the same `failed_rank`, `initialized` (set only once every rank's
+    // `write_data_initialize` succeeded) and number of attributes, so every rank takes the same
+    // branch here, and a discard -- collective in HDF5 -- is made by all
     if let Some(rank) = failed_rank {
         if initialized {
             let _discard_result = writer.writer.write_data_discard();
@@ -754,11 +758,16 @@ where
         .into());
     }
 
-    let finalized = writer
-        .writer
-        .write_data_finalize()
-        .and_then(|()| writer.push_step(context.time, attributes, Vec::new()));
-    agree(context.comm, phase(("finalized", context.end())), finalized)?;
+    let finalized = writer.writer.write_data_finalize();
+    if let Err(error) = agree(context.comm, phase(("finalized", context.end())), finalized) {
+        // the step is not recorded, so its heavy data is removed rather than left behind with no
+        // `<Grid>` referencing it, as serially
+        let _discard_result = writer.writer.write_data_discard();
+        return Err(error.into());
+    }
+
+    let pushed = writer.push_step(context.time, attributes, Vec::new());
+    agree(context.comm, phase(("pushed", context.end())), pushed)?;
 
     writer.step_times.push(context.time.to_string());
     *committed = true;
@@ -1034,12 +1043,23 @@ impl TimeStep<'_> {
                 attributes,
                 initialized,
             } => {
-                let attribute = (|| {
-                    if !*initialized {
-                        writer.writer.write_data_initialize(self.time)?;
-                        *initialized = true;
+                if !*initialized {
+                    let started = writer.writer.write_data_initialize(self.time);
+                    let started_here = started.is_ok();
+                    let agreed =
+                        agree_or(self.comm, phase(("initialized", field)), started, failed_at);
+                    if let Err(error) = agreed {
+                        // a rank that did start the step undoes it, so `initialized` stays false
+                        // on every rank alike and no later call is collective on only some
+                        if started_here {
+                            let _discard_result = writer.writer.write_data_discard();
+                        }
+                        return Err(error);
                     }
+                    *initialized = true;
+                }
 
+                let attribute = (|| {
                     let format = writer.writer.format();
                     let data = writer.writer.write_data_collective(
                         index,
