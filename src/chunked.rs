@@ -13,9 +13,6 @@ use rayon::prelude::*;
 
 use crate::{Error, Result, error::io_ctx};
 
-/// Chunks compressed at once by [`write()`], bounding what it holds besides the caller's array.
-const BATCH: usize = 64;
-
 /// Chunks a dataset needs before sharing them out pays for the stored bytes this holds besides
 /// the caller's array, which HDF5 would have kept to itself.
 pub(crate) const MIN_CHUNKS: usize = 4;
@@ -64,28 +61,22 @@ pub(crate) fn write<T: Element>(
     chunk: usize,
     level: u8,
 ) -> Result<()> {
-    for (batch_index, batch) in data.chunks(chunk * BATCH).enumerate() {
-        let filtered = batch
-            .par_chunks(chunk)
-            .map(|values| compress(values, chunk, level))
-            .collect::<io::Result<Vec<_>>>()
-            .map_err(io_ctx(
-                "deflating a dataset chunk",
-                Path::new(&dataset.filename()),
-            ))?;
-
-        for (index, bytes) in filtered.iter().enumerate() {
-            let offset = (batch_index * BATCH + index) * chunk;
+    // each chunk is compressed outside HDF5's lock and written under it, so writes overlap
+    // compression
+    data.par_chunks(chunk).enumerate().try_for_each_init(
+        || vec![0; chunk * T::SIZE],
+        |shuffled, (index, values)| {
+            let bytes = compress(values, shuffled, level).map_err(|source| {
+                io_ctx("deflating a dataset chunk", Path::new(&dataset.filename()))(source)
+            })?;
             dataset
-                .write_chunk(&[offset], 0, bytes)
+                .write_chunk(&[index * chunk], 0, &bytes)
                 .map_err(|source| Error::Hdf5 {
                     operation: "writing a dataset chunk",
                     source,
-                })?;
-        }
-    }
-
-    Ok(())
+                })
+        },
+    )
 }
 
 /// Fills `into` with the whole 1D `dataset` if it is stored as [`MIN_CHUNKS`] or more shuffle +
@@ -117,14 +108,18 @@ pub(crate) fn read_into<T: Element>(dataset: &Dataset, into: &mut [T]) -> bool {
         .is_some()
 }
 
-/// One chunk's stored bytes: `values` shuffled into byte planes, padded to a whole `chunk` with
-/// the fill value as HDF5 stores a partial last chunk, then deflated.
-fn compress<T: Element>(values: &[T], chunk: usize, level: u8) -> io::Result<Vec<u8>> {
-    let mut shuffled = vec![0; chunk * T::SIZE];
-    let mut bytes = vec![0; T::SIZE];
+/// One chunk's stored bytes: `values` shuffled into byte planes in `shuffled`, a whole chunk's
+/// worth, padded with the fill value as HDF5 stores a partial last chunk, then deflated.
+fn compress<T: Element>(values: &[T], shuffled: &mut [u8], level: u8) -> io::Result<Vec<u8>> {
+    let chunk = shuffled.len() / T::SIZE;
+    if values.len() < chunk {
+        shuffled.fill(0);
+    }
+    let mut element = [0; 8];
+    let element = &mut element[..T::SIZE];
     for (index, value) in values.iter().enumerate() {
-        value.put(&mut bytes);
-        for (plane, byte) in bytes.iter().enumerate() {
+        value.put(element);
+        for (plane, byte) in element.iter().enumerate() {
             shuffled[plane * chunk + index] = *byte;
         }
     }
@@ -133,7 +128,7 @@ fn compress<T: Element>(values: &[T], chunk: usize, level: u8) -> io::Result<Vec
         Vec::with_capacity(shuffled.len() / 2),
         Compression::new(level.into()),
     );
-    encoder.write_all(&shuffled)?;
+    encoder.write_all(shuffled)?;
     encoder.finish()
 }
 
@@ -198,8 +193,8 @@ mod tests {
         let tmp_dir = TempDir::new().unwrap();
         let file = H5File::create(tmp_dir.path().join("chunks.h5")).unwrap();
 
-        // a partial last chunk, a batch boundary, and chunks of a single element
-        for (len, chunk) in [(10, 2), (BATCH * 3 + 1, 3), (5, 1)] {
+        // a partial last chunk, many chunks, and chunks of a single element
+        for (len, chunk) in [(10, 2), (200, 3), (5, 1)] {
             let floats: Vec<f64> = (0..len).map(|i| (i as f64).sin()).collect();
             let ints: Vec<i32> = (0..len).map(|i| i as i32 - 7).collect();
 
@@ -218,7 +213,7 @@ mod tests {
         let tmp_dir = TempDir::new().unwrap();
         let file = H5File::create(tmp_dir.path().join("chunks.h5")).unwrap();
 
-        for (len, chunk) in [(10, 2), (BATCH * 3 + 1, 3)] {
+        for (len, chunk) in [(10, 2), (200, 3)] {
             let data: Vec<u64> = (0..len as u64).map(|i| i * 0x0101_0101).collect();
             let ds = dataset::<u64>(&file, &format!("u64_{len}"), len, chunk);
             ds.write(&data).unwrap();
@@ -239,7 +234,7 @@ mod tests {
             |values: [u32; 2]| -> Vec<u8> { values.iter().flat_map(|v| v.to_ne_bytes()).collect() };
         let shuffled = |values: [u32; 2]| {
             let mut inflated = Vec::new();
-            ZlibDecoder::new(compress(&values, 2, 3).unwrap().as_slice())
+            ZlibDecoder::new(compress(&values, &mut [0; 8], 3).unwrap().as_slice())
                 .read_to_end(&mut inflated)
                 .unwrap();
             inflated
@@ -250,7 +245,7 @@ mod tests {
             encoder.finish().unwrap()
         };
 
-        ds.write_chunk(&[0], 0, &compress(&[1_u32, 2], 2, 3).unwrap())
+        ds.write_chunk(&[0], 0, &compress(&[1_u32, 2], &mut [0; 8], 3).unwrap())
             .unwrap();
         ds.write_chunk(&[2], SKIP_DEFLATE, &shuffled([3, 4]))
             .unwrap();
