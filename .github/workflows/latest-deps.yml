@@ -73,3 +73,46 @@ jobs:
           cargo nextest run --no-default-features
           cargo test --no-default-features --doc
         fi
+
+  latest-deps-mpi: # the `mpi` feature, which needs an MPI and a parallel HDF5 the job above does not install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    name: "Testing against the newest compatible dependencies (mpi)"
+
+    env:
+      HDF5_DIR: /usr/lib/x86_64-linux-gnu/hdf5/openmpi
+      # the runner has fewer cores than the largest `np` in tests/writer_mpi.rs
+      OMPI_MCA_rmaps_base_oversubscribe: 1
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        components: clippy
+
+    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      with:
+        tool: nextest
+
+    - name: Install MPI and a parallel HDF5 (apt)
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo apt-get remove -y man-db || true # to speed up
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libopenmpi-dev openmpi-bin libhdf5-openmpi-dev libclang-dev
+
+    - name: Update every dependency # deliberately uncached, and no `--locked` in the steps below
+      run: cargo update --verbose
+
+    - name: Run clippy
+      run: cargo clippy --all-targets --features mpi -- -D warnings
+
+    - name: Run the tests
+      run: |
+        cargo nextest run --features mpi
+        cargo test --features mpi --doc
