@@ -10,9 +10,13 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use hdf5::{Dataset, File as H5File, H5Type, IndexType, IterationOrder, LinkType, dataset::Layout};
+use hdf5::{Dataset, File as H5File, IndexType, IterationOrder, LinkType, dataset::Layout};
 
-use crate::{Error, Result, Values, reader::sealed::SealedValueType};
+use crate::{
+    Error, Result, Values,
+    chunked::{self, Element},
+    reader::sealed::SealedValueType,
+};
 
 /// The HDF5 file a read last opened, kept open for the next read that names the same one.
 ///
@@ -82,12 +86,7 @@ pub(super) fn read_exact_into<T: SealedValueType>(
 
     into.clear();
     into.resize(dataset.size(), T::default());
-    dataset
-        .read_into_raw(into.as_mut_slice())
-        .map_err(|source| Error::Hdf5 {
-            operation: "reading HDF5 dataset",
-            source,
-        })?;
+    read_into(&dataset, into, "reading HDF5 dataset")?;
 
     Ok(true)
 }
@@ -223,8 +222,22 @@ fn values_of(dataset: &Dataset) -> Result<Values<'static>> {
     })
 }
 
-fn read_raw<T: H5Type>(dataset: &Dataset, operation: &'static str) -> Result<Vec<T>> {
+fn read_raw<T: Element>(dataset: &Dataset, operation: &'static str) -> Result<Vec<T>> {
+    let mut values = vec![T::default(); dataset.size()];
+    read_into(dataset, &mut values, operation)?;
+
+    Ok(values)
+}
+
+/// The whole dataset into `into`, already its size: its chunks inflated on every core where
+/// [`chunked::read_into`] can, by HDF5 otherwise.
+fn read_into<T: Element>(dataset: &Dataset, into: &mut [T], operation: &'static str) -> Result<()> {
+    if chunked::read_into(dataset, into) {
+        return Ok(());
+    }
+
     dataset
-        .read_raw::<T>()
+        .read_into_raw(into)
+        .map(drop)
         .map_err(|source| Error::Hdf5 { operation, source })
 }
