@@ -524,8 +524,10 @@ fn full_path(path: &str, data_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use approx::assert_relative_eq;
+    use hdf5::filters::Filter;
 
     use super::*;
+    use crate::chunked::MIN_CHUNKS;
 
     #[test]
     fn full_path_works() {
@@ -1006,8 +1008,9 @@ mod tests {
         let file_name = tmp_dir.path().join("test");
         let mut writer = SingleFileHdf5Writer::new(&file_name, DEFAULT_DEFLATE_LEVEL).unwrap();
 
-        // enough 1 MiB chunks to take the parallel path, the last one partial
-        let len = 131_072 * crate::chunked::MIN_CHUNKS + 7;
+        // enough chunks to take the parallel path, the last one partial
+        let chunk = CHUNK_BYTES / size_of::<f64>();
+        let len = chunk * MIN_CHUNKS + 7;
         let points: Vec<f64> = (0..len).map(|i| (i as f64).sqrt()).collect();
         writer
             .write_points(None, &points.as_slice().into())
@@ -1019,12 +1022,9 @@ mod tests {
 
         assert_eq!(
             dataset.filters(),
-            [
-                hdf5::filters::Filter::Shuffle,
-                hdf5::filters::Filter::Deflate(DEFAULT_DEFLATE_LEVEL)
-            ]
+            [Filter::Shuffle, Filter::Deflate(DEFAULT_DEFLATE_LEVEL)]
         );
-        assert_eq!(dataset.chunk(), Some(vec![131_072]));
+        assert_eq!(dataset.chunk(), Some(vec![chunk]));
         assert_relative_eq!(
             dataset.read_raw::<f64>().unwrap().as_slice(),
             points.as_slice()
