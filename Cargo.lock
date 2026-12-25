@@ -240,7 +240,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 [[package]]
 name = "hdf5-metno"
 version = "0.15.5"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#ddcc80267ae73ddfec657597009222b401cf9d36"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#c41400b9928064c4d67b5c951105be8e794b566f"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -256,7 +256,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-derive"
 version = "0.10.2"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#ddcc80267ae73ddfec657597009222b401cf9d36"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#c41400b9928064c4d67b5c951105be8e794b566f"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -267,7 +267,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-src"
 version = "0.10.6"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#ddcc80267ae73ddfec657597009222b401cf9d36"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#c41400b9928064c4d67b5c951105be8e794b566f"
 dependencies = [
  "cmake",
  "libz-sys",
@@ -276,7 +276,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-sys"
 version = "0.12.8"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#ddcc80267ae73ddfec657597009222b401cf9d36"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#c41400b9928064c4d67b5c951105be8e794b566f"
 dependencies = [
  "hdf5-metno-src",
  "libc",
@@ -294,7 +294,7 @@ dependencies = [
 [[package]]
 name = "hdf5-metno-types"
 version = "0.11.1"
-source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#ddcc80267ae73ddfec657597009222b401cf9d36"
+source = "git+https://github.com/philbucher/hdf5-rust?branch=direct-chunk-io#c41400b9928064c4d67b5c951105be8e794b566f"
 dependencies = [
  "ascii",
  "cfg-if",
