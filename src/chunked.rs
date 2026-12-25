@@ -17,8 +17,11 @@ use crate::{Error, Result, error::io_ctx};
 /// the caller's array, which HDF5 would have kept to itself.
 pub(crate) const MIN_CHUNKS: usize = 4;
 
-/// Chunks [`write()`] compresses while it writes the ones before them, in file order.
-const BATCH: usize = 64;
+/// Chunks [`write()`] compresses while it writes the ones before them, in file order: a few per
+/// thread, so threads rarely idle at a batch's end and the held compressed bytes scale with them.
+fn batch_len() -> usize {
+    4 * rayon::current_num_threads()
+}
 
 /// Filter-mask bits of a chunk stored without the shuffle (first in the pipeline) or the deflate.
 const SKIP_SHUFFLE: u32 = 1;
@@ -61,13 +64,14 @@ pub(crate) fn write<T: Element>(
 ) -> Result<()> {
     // a batch is compressed while the one before it is written, so writes overlap compression
     // and the chunks still land in the file in order
+    let batch_len = batch_len();
     let mut pending: Option<(usize, Vec<Vec<u8>>)> = None;
-    for (batch_index, batch) in data.chunks(chunk * BATCH).enumerate() {
+    for (batch_index, batch) in data.chunks(chunk * batch_len).enumerate() {
         let previous = pending.take();
         let (written, compressed) = rayon::join(
             || {
                 previous.map_or(Ok(()), |(index, chunks)| {
-                    write_batch(dataset, index, chunk, &chunks)
+                    write_batch(dataset, index * batch_len * chunk, chunk, &chunks)
                 })
             },
             || {
@@ -88,20 +92,15 @@ pub(crate) fn write<T: Element>(
     }
 
     pending.map_or(Ok(()), |(index, chunks)| {
-        write_batch(dataset, index, chunk, &chunks)
+        write_batch(dataset, index * batch_len * chunk, chunk, &chunks)
     })
 }
 
-/// Writes batch number `batch_index` of [`write()`]'s compressed chunks, in order.
-fn write_batch(
-    dataset: &Dataset,
-    batch_index: usize,
-    chunk: usize,
-    chunks: &[Vec<u8>],
-) -> Result<()> {
+/// Writes [`write()`]'s compressed chunks of a batch starting at element `start`, in order.
+fn write_batch(dataset: &Dataset, start: usize, chunk: usize, chunks: &[Vec<u8>]) -> Result<()> {
     for (index, bytes) in chunks.iter().enumerate() {
         dataset
-            .write_chunk(&[(batch_index * BATCH + index) * chunk], 0, bytes)
+            .write_chunk(&[start + index * chunk], 0, bytes)
             .map_err(|source| Error::Hdf5 {
                 operation: "writing a dataset chunk",
                 source,
@@ -229,7 +228,7 @@ mod tests {
         let file = H5File::create(tmp_dir.path().join("chunks.h5")).unwrap();
 
         // a partial last chunk, several batches, and chunks of a single element
-        for (len, chunk) in [(10, 2), (BATCH * 3 + 1, 3), (5, 1)] {
+        for (len, chunk) in [(10, 2), (batch_len() * 9 + 1, 3), (5, 1)] {
             let floats: Vec<f64> = (0..len).map(|i| (i as f64).sin()).collect();
             let ints: Vec<i32> = (0..len).map(|i| i as i32 - 7).collect();
 
