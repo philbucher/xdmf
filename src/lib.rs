@@ -22,6 +22,8 @@ use xdmf_elements::{
     data_item::{DataContent, Format},
 };
 
+#[cfg(feature = "hdf5")]
+mod chunked;
 mod error;
 mod paraview;
 mod reader;

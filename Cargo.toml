@@ -5,6 +5,10 @@ members = ["python"]
 edition = "2024"
 version = "1.1.1"
 
+# Until `Dataset::read_chunk`/`write_chunk` are released upstream (metno/hdf5-rust).
+[patch.crates-io]
+hdf5-metno = { git = "https://github.com/philbucher/hdf5-rust", branch = "direct-chunk-io" }
+
 [workspace.lints.clippy]
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
@@ -112,16 +116,18 @@ version.workspace = true
 
 [features]
 default = ["hdf5"]
-hdf5 = ["dep:hdf5"]
+hdf5 = ["dep:hdf5", "dep:flate2", "dep:rayon"]
 # Builds HDF5 (and the zlib it needs for deflate) from source and links it statically, instead of
 # looking for a system library. Needs a C compiler and CMake; this is what the Python wheels use.
 hdf5-static = ["hdf5", "hdf5/static", "hdf5/zlib"]
 mpi = ["dep:mpi", "hdf5", "hdf5/mpio"]
 
 [dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"], optional = true }
 hdf5 = { package = "hdf5-metno", version = "0.15.3", optional = true }
 mpi = { version = "0.8.2", default-features = false, optional = true }
 quick-xml = { version = "0.42", features = ["serialize"] }
+rayon = { version = "1.10", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"
 

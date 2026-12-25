@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use hdf5::{File as H5File, Group as H5Group, H5Type};
+use hdf5::{File as H5File, Group as H5Group};
 
 use crate::{
     CELLS, DataStorage, DataWriter, Error, POINTS, Result, SELECTIONS, SUBMESH_CELLS,
     SUBMESH_POINTS, Values,
+    chunked::{self, Element},
     error::io_ctx,
     xdmf_elements::data_item::{DataContent, Format},
 };
@@ -445,7 +446,7 @@ fn write_values(
     }
 }
 
-fn create_and_write<T: H5Type>(
+fn create_and_write<T: Element>(
     group: &H5Group,
     dataset_name: &str,
     data: &[T],
@@ -454,8 +455,9 @@ fn create_and_write<T: H5Type>(
 ) -> Result<String> {
     let mut builder = group.new_dataset::<T>().shuffle().deflate(deflate_level);
 
-    if let Some(chunk) = chunk_shape::<T>(&shape) {
-        builder = builder.chunk(chunk);
+    let chunk = chunk_shape::<T>(&shape);
+    if let Some(chunk) = &chunk {
+        builder = builder.chunk(chunk.as_slice());
     }
 
     let data_set = builder
@@ -463,7 +465,13 @@ fn create_and_write<T: H5Type>(
         .create(dataset_name)
         .map_err(hdf5_ctx("creating dataset"))?;
 
-    data_set.write(data).map_err(hdf5_ctx("writing dataset"))?;
+    // a dataset of several chunks is filtered here on every core, rather than by HDF5 on one
+    match chunk.as_deref() {
+        Some(&[chunk]) if data.len().div_ceil(chunk) >= chunked::MIN_CHUNKS => {
+            chunked::write(&data_set, data, chunk, deflate_level)?;
+        }
+        _ => data_set.write(data).map_err(hdf5_ctx("writing dataset"))?,
+    }
 
     Ok(data_set.name())
 }
@@ -516,8 +524,10 @@ fn full_path(path: &str, data_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use approx::assert_relative_eq;
+    use hdf5::filters::Filter;
 
     use super::*;
+    use crate::chunked::MIN_CHUNKS;
 
     #[test]
     fn full_path_works() {
@@ -989,6 +999,35 @@ mod tests {
         assert_eq!(
             h5_file.dataset("mesh/points").unwrap().chunk(),
             Some(vec![10])
+        );
+    }
+
+    #[test]
+    fn a_dataset_of_many_chunks_is_filtered_as_hdf5_would() {
+        let tmp_dir = temp_dir::TempDir::new().unwrap();
+        let file_name = tmp_dir.path().join("test");
+        let mut writer = SingleFileHdf5Writer::new(&file_name, DEFAULT_DEFLATE_LEVEL).unwrap();
+
+        // enough chunks to take the parallel path, the last one partial
+        let chunk = CHUNK_BYTES / size_of::<f64>();
+        let len = chunk * MIN_CHUNKS + 7;
+        let points: Vec<f64> = (0..len).map(|i| (i as f64).sqrt()).collect();
+        writer
+            .write_points(None, &points.as_slice().into())
+            .unwrap();
+        drop(writer);
+
+        let h5_file = H5File::open(file_name.with_extension("h5")).unwrap();
+        let dataset = h5_file.dataset("mesh/points").unwrap();
+
+        assert_eq!(
+            dataset.filters(),
+            [Filter::Shuffle, Filter::Deflate(DEFAULT_DEFLATE_LEVEL)]
+        );
+        assert_eq!(dataset.chunk(), Some(vec![chunk]));
+        assert_relative_eq!(
+            dataset.read_raw::<f64>().unwrap().as_slice(),
+            points.as_slice()
         );
     }
 
