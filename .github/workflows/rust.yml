@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15] # macos-15 is aarch64 too, but its `c_char` is `i8`
         hdf5: [YES, NO]
 
     steps:
