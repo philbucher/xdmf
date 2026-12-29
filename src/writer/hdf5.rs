@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hdf5::{File as H5File, Group as H5Group, H5Type};
+use hdf5::{File as H5File, FileBuilder, Group as H5Group, H5Type, file::FileAccess};
 
 use crate::{
     CELLS, DataStorage, DataWriter, Error, POINTS, Result, SELECTIONS, SUBMESH_CELLS,
@@ -57,6 +57,66 @@ impl SingleFileHdf5Writer {
         })
     }
 
+    /// The collective counterpart of [`new`](Self::new): every rank of `comm` calls this
+    /// together, opening the same file through HDF5's MPI-IO driver.
+    #[cfg(feature = "mpi")]
+    pub(crate) fn new_collective(
+        file_name: impl AsRef<Path>,
+        deflate_level: u8,
+        comm: &impl mpi::traits::Communicator,
+    ) -> Result<Self> {
+        let h5_file_name_full = file_name.as_ref().to_path_buf().with_extension("h5");
+
+        let h5_file_name = h5_file_name_full
+            .file_name()
+            .ok_or(Error::Internal("output path has no file name component"))?;
+
+        let h5_file = hdf5::FileBuilder::new()
+            .with_fapl(|fapl| fapl.mpio(comm.as_raw(), None))
+            .create(&h5_file_name_full)
+            .map_err(hdf5_ctx("creating HDF5 file collectively"))?;
+
+        Ok(Self {
+            h5_file,
+            h5_file_name: h5_file_name.into(),
+            write_time: None,
+            deflate_level,
+        })
+    }
+
+    /// The group the current time step's arrays go into, created by the first one.
+    fn time_group(&self) -> Result<H5Group> {
+        let time = self
+            .write_time
+            .as_ref()
+            .ok_or(Error::Internal("writing data was not initialized"))?;
+
+        let group_name = &time_group_name(time);
+
+        if !self.h5_file.link_exists(group_name) {
+            self.h5_file
+                .create_group(group_name)
+                .map_err(hdf5_ctx("creating data group"))?;
+        }
+
+        self.h5_file
+            .group(group_name)
+            .map_err(hdf5_ctx("opening data group"))
+    }
+
+    /// The `mesh` group, created by the first array written into it.
+    fn mesh_group(&self) -> Result<H5Group> {
+        if !self.h5_file.link_exists(MESH) {
+            self.h5_file
+                .create_group(MESH)
+                .map_err(hdf5_ctx("creating mesh group"))?;
+        }
+
+        self.h5_file
+            .group(MESH)
+            .map_err(hdf5_ctx("opening mesh group"))
+    }
+
     /// Write one of the mesh's arrays into the file's `mesh` group, which the first array written
     /// creates.
     fn write_mesh_array(
@@ -65,18 +125,13 @@ impl SingleFileHdf5Writer {
         submesh: Option<usize>,
         values: &Values<'_>,
     ) -> Result<DataContent> {
-        if !self.h5_file.link_exists(MESH) {
-            self.h5_file
-                .create_group(MESH)
-                .map_err(hdf5_ctx("creating mesh group"))?;
-        }
-
-        let mesh_group = self
-            .h5_file
-            .group(MESH)
-            .map_err(hdf5_ctx("opening mesh group"))?;
-
-        let data_name = write_array(&mesh_group, array, submesh, values, self.deflate_level)?;
+        let data_name = write_array(
+            &self.mesh_group()?,
+            array,
+            submesh,
+            values,
+            self.deflate_level,
+        )?;
 
         Ok(full_path(&self.h5_file_name.to_string_lossy(), &data_name).into())
     }
@@ -150,27 +205,57 @@ impl DataWriter for SingleFileHdf5Writer {
     }
 
     fn write_data(&mut self, index: usize, data: &Values<'_>) -> Result<DataContent> {
-        let time = self
-            .write_time
-            .as_ref()
-            .ok_or(Error::Internal("writing data was not initialized"))?;
-
-        let group_name = &time_group_name(time);
-
-        // Create the group if it does not exist
-        if !self.h5_file.link_exists(group_name) {
-            self.h5_file
-                .create_group(group_name)
-                .map_err(hdf5_ctx("creating data group"))?;
-        }
-
         let data_path = write_values(
-            &self
-                .h5_file
-                .group(group_name)
-                .map_err(hdf5_ctx("opening data group"))?,
+            &self.time_group()?,
             &index.to_string(),
             data,
+            self.deflate_level,
+        )?;
+
+        Ok(full_path(&self.h5_file_name.to_string_lossy(), &data_path).into())
+    }
+
+    #[cfg(feature = "mpi")]
+    fn write_mesh_array_collective(
+        &mut self,
+        array: &'static str,
+        local: &Values<'_>,
+        offset: usize,
+        global_len: usize,
+    ) -> Result<DataContent> {
+        // the points are the first array of any mesh, as in `write_points`
+        if array == POINTS && self.h5_file.link_exists(&mesh_path(POINTS, None)) {
+            return Err(Error::InvalidMesh {
+                reason: "mesh was already written".to_string(),
+            });
+        }
+
+        let data_name = collective::write_values(
+            &self.mesh_group()?,
+            array,
+            local,
+            offset,
+            global_len,
+            self.deflate_level,
+        )?;
+
+        Ok(full_path(&self.h5_file_name.to_string_lossy(), &data_name).into())
+    }
+
+    #[cfg(feature = "mpi")]
+    fn write_data_collective(
+        &mut self,
+        index: usize,
+        local: &Values<'_>,
+        offset: usize,
+        global_len: usize,
+    ) -> Result<DataContent> {
+        let data_path = collective::write_values(
+            &self.time_group()?,
+            &index.to_string(),
+            local,
+            offset,
+            global_len,
             self.deflate_level,
         )?;
 
@@ -225,6 +310,12 @@ pub(crate) struct MultipleFilesHdf5Writer {
     h5_files_dir: PathBuf,
     h5_data_file: Option<H5File>,
     deflate_level: u8,
+    // the file access every file is opened with: the MPI-IO driver over a communicator when the
+    // files are written collectively (see `new_collective`), HDF5's default otherwise
+    access: Option<FileAccess>,
+    // whether a discarded step's file is removed by this writer -- by every serial one, but by
+    // only one of the ranks writing collectively
+    removes_discarded: bool,
 }
 
 impl MultipleFilesHdf5Writer {
@@ -241,11 +332,59 @@ impl MultipleFilesHdf5Writer {
             h5_files_dir,
             h5_data_file: None,
             deflate_level,
+            access: None,
+            removes_discarded: true,
         })
+    }
+
+    /// The collective counterpart of [`new`](Self::new): every rank of `comm` calls this
+    /// together, and every file it creates or opens after is opened by all of them together,
+    /// through HDF5's MPI-IO driver.
+    #[cfg(feature = "mpi")]
+    pub(crate) fn new_collective(
+        file_name: impl AsRef<Path>,
+        deflate_level: u8,
+        comm: &impl mpi::traits::Communicator,
+    ) -> Result<Self> {
+        let access = FileAccess::build()
+            .mpio(comm.as_raw(), None)
+            .finish()
+            .map_err(hdf5_ctx("creating an MPI-IO file access"))?;
+
+        Ok(Self {
+            access: Some(access),
+            removes_discarded: comm.rank() == 0,
+            ..Self::new(file_name, deflate_level)?
+        })
+    }
+
+    /// How every file is opened, see `access`.
+    fn file_builder(&self) -> Result<FileBuilder> {
+        let mut builder = FileBuilder::new();
+        if let Some(access) = &self.access {
+            builder
+                .set_access_plist(access)
+                .map_err(hdf5_ctx("setting a file access"))?;
+        }
+        Ok(builder)
     }
 
     fn mesh_file_name(&self) -> PathBuf {
         self.h5_files_dir.join(format!("{MESH}.h5"))
+    }
+
+    /// Create `mesh.h5`, which the mesh's first array does.
+    fn create_mesh_file(&self) -> Result<H5File> {
+        self.file_builder()?
+            .create(self.mesh_file_name())
+            .map_err(hdf5_ctx("creating mesh file"))
+    }
+
+    /// Open `mesh.h5` to add another array.
+    fn open_mesh_file(&self) -> Result<H5File> {
+        self.file_builder()?
+            .append(self.mesh_file_name())
+            .map_err(hdf5_ctx("opening mesh file"))
     }
 
     /// Write one of the mesh's arrays into `mesh.h5`, which the points create.
@@ -256,12 +395,18 @@ impl MultipleFilesHdf5Writer {
         values: &Values<'_>,
     ) -> Result<DataContent> {
         let file_name = self.mesh_file_name();
-        let h5_file = H5File::append(&file_name).map_err(hdf5_ctx("opening mesh file"))?;
+        let h5_file = self.open_mesh_file()?;
 
         let data_name = write_array(&h5_file, array, submesh, values, self.deflate_level)?;
 
         Ok(full_path(&mesh_file_rel_name(&file_name)?, &data_name).into())
     }
+}
+
+fn data_file_rel_name(data_file: &H5File) -> Result<String> {
+    parent_and_filename(data_file.filename()).ok_or(Error::Internal(
+        "could not resolve parent directory and file name for an HDF5 path",
+    ))
 }
 
 fn mesh_file_rel_name(file_name: &Path) -> Result<String> {
@@ -284,9 +429,8 @@ impl DataWriter for MultipleFilesHdf5Writer {
     fn write_points(&mut self, submesh: Option<usize>, points: &Values<'_>) -> Result<DataContent> {
         // the mesh file is created by the first array written into it -- the mesh's own points, or
         // the first submesh's -- and appended to by every one after it
-        let file_name = self.mesh_file_name();
         if submesh.unwrap_or(0) == 0 {
-            H5File::create(&file_name).map_err(hdf5_ctx("creating mesh file"))?;
+            self.create_mesh_file()?;
         }
 
         self.write_mesh_array(POINTS, submesh, points)
@@ -298,7 +442,7 @@ impl DataWriter for MultipleFilesHdf5Writer {
         coordinates: &Values<'_>,
     ) -> Result<DataContent> {
         if component == 0 {
-            H5File::create(self.mesh_file_name()).map_err(hdf5_ctx("creating mesh file"))?;
+            self.create_mesh_file()?;
         }
 
         self.write_mesh_array(POINTS, Some(component), coordinates)
@@ -341,11 +485,59 @@ impl DataWriter for MultipleFilesHdf5Writer {
 
         let data_path = write_values(data_file, &index.to_string(), data, self.deflate_level)?;
 
-        let rel_file_name = parent_and_filename(data_file.filename()).ok_or(Error::Internal(
-            "could not resolve parent directory and file name for an HDF5 path",
-        ))?;
+        Ok(full_path(&data_file_rel_name(data_file)?, &data_path).into())
+    }
 
-        Ok(full_path(&rel_file_name, &data_path).into())
+    #[cfg(feature = "mpi")]
+    fn write_mesh_array_collective(
+        &mut self,
+        array: &'static str,
+        local: &Values<'_>,
+        offset: usize,
+        global_len: usize,
+    ) -> Result<DataContent> {
+        // the points are the mesh's first array, as in `write_points`
+        let h5_file = if array == POINTS {
+            self.create_mesh_file()?
+        } else {
+            self.open_mesh_file()?
+        };
+
+        let data_name = collective::write_values(
+            &h5_file,
+            array,
+            local,
+            offset,
+            global_len,
+            self.deflate_level,
+        )?;
+
+        Ok(full_path(&mesh_file_rel_name(&self.mesh_file_name())?, &data_name).into())
+    }
+
+    #[cfg(feature = "mpi")]
+    fn write_data_collective(
+        &mut self,
+        index: usize,
+        local: &Values<'_>,
+        offset: usize,
+        global_len: usize,
+    ) -> Result<DataContent> {
+        let data_file = self
+            .h5_data_file
+            .as_ref()
+            .ok_or(Error::Internal("writing data was not initialized"))?;
+
+        let data_path = collective::write_values(
+            data_file,
+            &index.to_string(),
+            local,
+            offset,
+            global_len,
+            self.deflate_level,
+        )?;
+
+        Ok(full_path(&data_file_rel_name(data_file)?, &data_path).into())
     }
 
     fn write_data_initialize(&mut self, time: &str) -> Result<()> {
@@ -354,8 +546,11 @@ impl DataWriter for MultipleFilesHdf5Writer {
         }
 
         let file_name = self.h5_files_dir.join(format!("data_t_{time}.h5"));
-        self.h5_data_file =
-            Some(H5File::create(&file_name).map_err(hdf5_ctx("creating data file"))?);
+        self.h5_data_file = Some(
+            self.file_builder()?
+                .create(&file_name)
+                .map_err(hdf5_ctx("creating data file"))?,
+        );
 
         Ok(())
     }
@@ -365,7 +560,8 @@ impl DataWriter for MultipleFilesHdf5Writer {
             return Err(Error::Internal("writing data was not initialized"));
         }
 
-        // TODO check if this flushes the file etc
+        // dropping the handle closes the file, which flushes it; for a collective writer every
+        // rank reaches this together, as closing is collective there
         self.h5_data_file = None;
 
         Ok(())
@@ -381,6 +577,11 @@ impl DataWriter for MultipleFilesHdf5Writer {
         // handle blocks the removal.
         let file_name = PathBuf::from(data_file.filename());
         drop(data_file);
+
+        // closed by every rank of a collective writer, but removed by one only
+        if !self.removes_discarded {
+            return Ok(());
+        }
 
         // The whole step lives in this one file, so discarding it is just removing the file --
         // no other step's data can be in there.
@@ -466,6 +667,186 @@ fn create_and_write<T: H5Type>(
     data_set.write(data).map_err(hdf5_ctx("writing dataset"))?;
 
     Ok(data_set.name())
+}
+
+/// Writing one dataset from every rank of a communicator at once, for [`crate::mpi`].
+///
+/// Gated on `mpi` like its only callers, the two `*_collective` [`DataWriter`] methods.
+#[cfg(feature = "mpi")]
+mod collective {
+    use hdf5::{
+        Dataset, Group as H5Group, H5Type,
+        dataset::{DatasetTransfer, MpioTransferMode},
+    };
+
+    use super::{chunk_shape, hdf5_ctx};
+    use crate::{Result, Values};
+
+    /// The collective counterpart of [`super::write_values`]: every rank calls this together,
+    /// creating the dataset at its whole `global_len`, then writing its own `local` share at
+    /// `offset`.
+    pub(super) fn write_values(
+        group: &H5Group,
+        dataset_name: &str,
+        local: &Values<'_>,
+        offset: usize,
+        global_len: usize,
+        deflate_level: u8,
+    ) -> Result<String> {
+        match local {
+            Values::F64(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+            Values::F32(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+            Values::I64(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+            Values::I32(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+            Values::U32(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+            Values::U64(v) => {
+                create_and_write(group, dataset_name, v, offset, global_len, deflate_level)
+            }
+        }
+    }
+
+    /// Compressed and chunked exactly as [`super::create_and_write`] does for a serial write, so a
+    /// file written in parallel is the same file. Parallel HDF5 (1.10.2 and later) supports
+    /// writing a filtered dataset only with a collective transfer, which is why the write itself
+    /// goes through [`write_collective`].
+    fn create_and_write<T: H5Type>(
+        group: &H5Group,
+        dataset_name: &str,
+        local: &[T],
+        offset: usize,
+        global_len: usize,
+        deflate_level: u8,
+    ) -> Result<String> {
+        let mut builder = group.new_dataset::<T>().shuffle().deflate(deflate_level);
+
+        if let Some(chunk) = chunk_shape::<T>(&[global_len]) {
+            builder = builder.chunk(chunk);
+        }
+
+        let data_set = builder
+            .shape(global_len)
+            .create(dataset_name)
+            .map_err(hdf5_ctx("creating dataset collectively"))?;
+
+        write_collective(&data_set, local, offset)?;
+
+        Ok(data_set.name())
+    }
+
+    /// Write `local` into `data_set` at `offset` with a collective transfer: every rank calls
+    /// this, one contributing nothing with an empty selection rather than not at all. Returns the
+    /// transfer property list, in which HDF5 records how it did the write.
+    fn write_collective<T: H5Type>(
+        data_set: &Dataset,
+        local: &[T],
+        offset: usize,
+    ) -> Result<DatasetTransfer> {
+        let transfer = DatasetTransfer::build()
+            .mpio(MpioTransferMode::Collective)
+            .finish()
+            .map_err(hdf5_ctx("creating a collective transfer property list"))?;
+
+        data_set
+            .as_writer()
+            .transfer(&transfer)
+            .write_slice(local, offset..offset + local.len())
+            .map_err(hdf5_ctx("writing a dataset collectively"))?;
+
+        Ok(transfer)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use hdf5::plist::dataset_transfer::{MpioActualTransferMode, MpioNoCollectiveCause};
+        use mpi::{
+            raw::AsRaw,
+            topology::SimpleCommunicator,
+            traits::{Communicator, CommunicatorCollectives, Root},
+        };
+        use mpi_test::mpi_test;
+        use temp_dir::TempDir;
+
+        use super::*;
+
+        /// HDF5 may fall back to independent I/O without reporting an error, so ask it what it did.
+        #[mpi_test(np = [2, 3])]
+        fn compressed_write_is_collective() {
+            let universe = mpi::initialize().unwrap();
+            let world = universe.world();
+
+            // a failing rank must not leave the others waiting in a collective
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                default_hook(info);
+                SimpleCommunicator::world().abort(1);
+            }));
+
+            let tmp_dir = TempDir::new().unwrap();
+            let mut path = tmp_dir
+                .child("collective.h5")
+                .to_string_lossy()
+                .into_owned()
+                .into_bytes();
+            let mut len = path.len();
+            world.process_at_rank(0).broadcast_into(&mut len);
+            path.resize(len, 0);
+            world.process_at_rank(0).broadcast_into(&mut path[..]);
+
+            let file = hdf5::FileBuilder::new()
+                .with_fapl(|fapl| fapl.mpio(world.as_raw(), None))
+                .create(String::from_utf8(path).unwrap())
+                .unwrap();
+
+            // several chunks, and the last rank contributes nothing
+            let global_len = 400_000;
+            let writers = world.size() as usize - 1;
+            let share = global_len / writers;
+            let rank = world.rank() as usize;
+            let (offset, local_len) = if rank < writers {
+                let end = if rank + 1 == writers {
+                    global_len
+                } else {
+                    (rank + 1) * share
+                };
+                (rank * share, end - rank * share)
+            } else {
+                (global_len, 0)
+            };
+
+            let data_set = file
+                .new_dataset::<f64>()
+                .shuffle()
+                .deflate(1)
+                .chunk(chunk_shape::<f64>(&[global_len]).unwrap())
+                .shape(global_len)
+                .create("data")
+                .unwrap();
+
+            let transfer = write_collective(&data_set, &vec![1.0; local_len], offset).unwrap();
+
+            let cause = transfer.no_collective_cause().unwrap();
+            assert_eq!(cause.local, MpioNoCollectiveCause::Collective);
+            assert_eq!(cause.global, MpioNoCollectiveCause::Collective);
+            assert_eq!(
+                transfer.actual_io_mode().unwrap(),
+                MpioActualTransferMode::ChunkCollective
+            );
+
+            // `tmp_dir` of rank 0 holds the file until every rank is done with it
+            drop((data_set, file));
+            world.barrier();
+        }
+    }
 }
 
 /// How many raw bytes one chunk of a dataset holds, give or take its last one.
