@@ -2303,8 +2303,7 @@ mod tests {
 
         // Check that the data are in the correct order
 
-        let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+        let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
             <Grid Name="time_series-t0.0" GridType="Uniform">

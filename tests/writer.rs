@@ -97,8 +97,7 @@ fn write_xdmf() {
             .unwrap();
     }
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
             <Grid Name="time_series-t0" GridType="Uniform">
@@ -273,8 +272,7 @@ fn write_xdmf_only_mesh() {
         .write_mesh(&node_coords, &connectivity, &cell_types)
         .unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Uniform">
             <Geometry GeometryType="XYZ">
@@ -322,8 +320,7 @@ fn write_xdmf_only_point_mesh() {
         .write_mesh(&node_coords, &connectivity, &cell_types)
         .unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Uniform">
             <Geometry GeometryType="XYZ">
@@ -385,8 +382,7 @@ fn write_xdmf_point_mesh() {
             .unwrap();
     }
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
             <Grid Name="time_series-t0" GridType="Uniform">
@@ -477,8 +473,7 @@ fn write_xdmf_f32_points() {
 
     // the f32 coordinates and the f32 attribute are declared as 4-byte floats and written with
     // f32's digit count, while the f64 attribute in the same step keeps 8 bytes
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
             <Grid Name="time_series-t0" GridType="Uniform">
@@ -542,8 +537,7 @@ fn write_xdmf_integer_data() {
 
     // the signed types are declared as `Int` and the unsigned ones as `UInt`, with the precision
     // following the width the caller handed over
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
             <Grid Name="time_series-t0" GridType="Uniform">
@@ -988,8 +982,7 @@ fn write_xdmf_with_submeshes() {
             .unwrap();
     }
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="edge" GridType="Collection" CollectionType="Temporal">
@@ -1177,8 +1170,7 @@ fn write_xdmf_with_submeshes_only_mesh() {
 
     // without any time step the spatial collection is written directly, with no temporal one
     // around it -- the same as `write_xdmf_only_mesh` for a plain mesh
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="all" GridType="Uniform">
@@ -1288,8 +1280,7 @@ fn write_xdmf_with_a_scattered_submesh_selects_its_points_out_of_the_mesh() {
     )
     .unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="first" GridType="Uniform">
@@ -1584,8 +1575,7 @@ fn write_xdmf_with_submeshes_selects_hdf5_data_written_once() {
             .unwrap();
     }
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="edge" GridType="Collection" CollectionType="Temporal">
@@ -1854,8 +1844,7 @@ fn write_xdmf_with_an_unordered_submesh_writes_its_share_out() {
         })
         .unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="run" GridType="Collection" CollectionType="Temporal">
@@ -1971,8 +1960,7 @@ fn write_xdmf_with_submeshes_never_selects_from_a_storage_that_misreads_it() {
         &tmp_dir.path().join("test_output"),
     );
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="mesh" GridType="Collection" CollectionType="Spatial">
             <Grid Name="edge" GridType="Collection" CollectionType="Temporal">
