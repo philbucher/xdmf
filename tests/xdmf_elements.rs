@@ -39,12 +39,11 @@ fn basic_grid() {
     let mut buffer = Vec::new();
 
     // Create quick_xml writer with indentation (pretty print)
-    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 4);
+    let mut writer = Writer::new_with_indent(&mut buffer, ' ', 4);
 
     writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="Grid_1" GridType="Uniform">
             <Geometry GeometryType="XYZ">
@@ -61,7 +60,7 @@ fn basic_grid() {
 
     // write to file
     // let mut file_writer =
-    //     Writer::new_with_indent(std::fs::File::create("basic_grid.xdmf").unwrap(), b' ', 4);
+    //     Writer::new_with_indent(std::fs::File::create("basic_grid.xdmf").unwrap(), ' ', 4);
     // file_writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 }
 #[test]
@@ -150,12 +149,11 @@ fn hierarchical_tree_grid() {
     let mut buffer = Vec::new();
 
     // Create quick_xml writer with indentation (pretty print)
-    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 4);
+    let mut writer = Writer::new_with_indent(&mut buffer, ' ', 4);
 
     writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="hierarchical_tree_grid" GridType="Tree">
             <Grid Name="grid_level_1" GridType="Tree">
@@ -193,7 +191,7 @@ fn hierarchical_tree_grid() {
     // write to file
     // let mut file_writer = Writer::new_with_indent(
     //     std::fs::File::create("hierarchical_tree_grid.xdmf").unwrap(),
-    //     b' ',
+    //     ' ',
     //     4,
     // );
     // file_writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
@@ -228,12 +226,11 @@ fn mixed_grid() {
     let mut buffer = Vec::new();
 
     // Create quick_xml writer with indentation (pretty print)
-    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 4);
+    let mut writer = Writer::new_with_indent(&mut buffer, ' ', 4);
 
     writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="Grid_1" GridType="Uniform">
             <Geometry GeometryType="XYZ">
@@ -250,7 +247,7 @@ fn mixed_grid() {
 
     // write to file
     // let mut file_writer =
-    //     Writer::new_with_indent(std::fs::File::create("mixed_grid.xdmf").unwrap(), b' ', 4);
+    //     Writer::new_with_indent(std::fs::File::create("mixed_grid.xdmf").unwrap(), ' ', 4);
     // file_writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 }
 #[test]
@@ -335,12 +332,11 @@ fn spatial_collection_grid() {
     let mut buffer = Vec::new();
 
     // Create quick_xml writer with indentation (pretty print)
-    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 4);
+    let mut writer = Writer::new_with_indent(&mut buffer, ' ', 4);
 
     writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="spatial_collection_grid" GridType="Collection" CollectionType="Spatial">
             <Grid Name="sub_grid_1" GridType="Uniform">
@@ -376,7 +372,7 @@ fn spatial_collection_grid() {
     // write to file
     // let mut file_writer = Writer::new_with_indent(
     //     std::fs::File::create("spatial_collection_grid.xdmf").unwrap(),
-    //     b' ',
+    //     ' ',
     //     4,
     // );
     // file_writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
@@ -552,12 +548,11 @@ fn temporal_collection_grid() {
     let mut buffer = Vec::new();
 
     // Create quick_xml writer with indentation (pretty print)
-    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 4);
+    let mut writer = Writer::new_with_indent(&mut buffer, ' ', 4);
 
     writer.write_serializable(XDMF_TAG, &xdmf).unwrap();
 
-    let expected_xdmf = r#"
-<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+    let expected_xdmf = r#"<Xdmf Version="2.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <Domain>
         <Grid Name="temporal_collection_grid" GridType="Collection" CollectionType="Temporal">
             <Grid Name="Grid_t1" GridType="Uniform">
@@ -616,7 +611,7 @@ fn temporal_collection_grid() {
     // write to file
     // let mut file_writer = Writer::new_with_indent(
     //     std::fs::File::create("temporal_collection_grid.xdmf").unwrap(),
-    //     b' ',
+    //     ' ',
     //     4,
     // );
     // file_writer.write_serializable(XDMF_TAG, &xdmf).unwrap();

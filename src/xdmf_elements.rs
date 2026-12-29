@@ -55,7 +55,7 @@ impl Xdmf {
     /// The `writer`'s own [`std::io::ErrorKind`] is reported unchanged; a serialization failure,
     /// which would be a bug in these element types, keeps [`std::io::ErrorKind::Other`].
     pub fn write_to(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
-        let mut file_writer = quick_xml::Writer::new_with_indent(writer, b' ', 4);
+        let mut file_writer = quick_xml::Writer::new_with_indent(writer, ' ', 4);
         file_writer
             .write_serializable(XDMF_TAG, self)
             .map_err(|err| {
@@ -64,7 +64,8 @@ impl Xdmf {
                     _ => std::io::ErrorKind::Other,
                 };
                 std::io::Error::new(kind, err)
-            })
+            })?;
+        Ok(())
     }
 }
 
