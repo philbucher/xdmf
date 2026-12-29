@@ -8,6 +8,7 @@ in the core crate).
 
 import ast
 import inspect
+import multiprocessing
 import re
 import struct
 import threading
@@ -883,3 +884,38 @@ def test_file_name_reports_what_is_written(tmp_path, given, base):
     assert data_writer.file_name == writer.file_name
     assert (tmp_path / f"{base}.xdmf2").exists()
     assert (tmp_path / f"{base}.h5").exists()
+
+
+def write_many_chunks(tmp_path, name):
+    """Writes a field large enough for the HDF5 storages to compress it on several threads."""
+    num_points = 1_000_000
+    writer = xdmf.TimeSeriesWriter(str(tmp_path / name), xdmf.DataStorage.Hdf5SingleFile)
+    data_writer = writer.write_mesh(
+        np.zeros(3 * num_points),
+        np.array([0], dtype=np.uint32),
+        [xdmf.CellType.Vertex],
+    )
+    values = np.arange(num_points, dtype=np.float64)
+    data_writer.write_time_step("0", [("values", xdmf.DataAttribute.SCALAR, values)])
+
+
+@requires_hdf5
+@pytest.mark.skipif(
+    "fork" not in multiprocessing.get_all_start_methods(), reason="this platform cannot fork"
+)
+def test_compressed_write_in_a_forked_process(tmp_path):
+    """A pool's threads do not survive a fork, so a child waiting on one the parent used hangs."""
+    write_many_chunks(tmp_path, "parent")
+
+    child = multiprocessing.get_context("fork").Process(
+        target=write_many_chunks, args=(tmp_path, "child")
+    )
+    child.start()
+    child.join(timeout=60)
+    hung = child.is_alive()
+    if hung:
+        child.kill()
+        child.join()
+
+    assert not hung
+    assert child.exitcode == 0

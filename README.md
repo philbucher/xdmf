@@ -203,6 +203,8 @@ xdmf keeps light and heavy data apart, and this crate offers five ways to store 
 
 Only the two HDF5 storages can be read back (see [Reading](#reading)).
 
+The `hdf5` feature (on by default) needs HDF5 1.10.3 or newer.
+
 ### What a submesh costs
 
 The two HDF5 storages copy nothing per block: the mesh's arrays are written once, and each block's
