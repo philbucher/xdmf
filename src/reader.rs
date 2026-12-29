@@ -117,12 +117,12 @@ impl ValueType for u32 {}
 pub(crate) mod sealed {
     use super::{Error, Result, Values};
 
-    // `H5Type` is a supertrait only where there is an HDF5 to read: it lets
+    // `Element` (and so `H5Type`) is a supertrait only where there is an HDF5 to read: it lets
     // `hdf5_reader::read_exact_into` fill a caller's buffer straight from a dataset of the same
     // type, without the intermediate `Values` array.
     cfg_select! {
         feature = "hdf5" => {
-            pub trait SealedValueType: Sized + Copy + Default + hdf5::H5Type {
+            pub trait SealedValueType: Sized + Copy + Default + crate::chunked::Element {
                 fn from_values(values: Values<'static>) -> Result<Vec<Self>>;
             }
         }
